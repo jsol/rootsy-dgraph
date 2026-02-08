@@ -1209,4 +1209,6 @@ func main() {
 		log.Fatal("ListenAndServe: ", err)
 	}
 
+	log.Println("Server started")
+
 }
