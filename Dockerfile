@@ -42,4 +42,6 @@ COPY static /static/
 USER appuser:appuser
 ENV ROOT_PATH="/"
 
+EXPOSE 9090
+
 ENTRYPOINT ["/go/bin/app"]
