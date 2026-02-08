@@ -930,6 +930,14 @@ func (app *application) spotify(w http.ResponseWriter, r *http.Request) {
 
 	id := r.PostFormValue("id")
 
+	if app.sp == nil {
+		var err error
+		app.sp, err = NewSpotify(app.spotify_cred.key, app.spotify_cred.secret)
+		if err != nil {
+			log.Fatalln("Error setting up spotify:", err)
+		}
+	}
+
 	if id != "" {
 		saveSpotify(r.PostFormValue("oldid"), r.PostFormValue("url"))
 		UpdateSpotifyUrl(id, r.PostFormValue("url"), dg, ctx)
@@ -1155,26 +1163,6 @@ func main() {
 	}
 
 	var err error
-	app.sp, err = NewSpotify(app.spotify_cred.key, app.spotify_cred.secret)
-	if err != nil {
-		log.Fatalln("Error setting up spotify:", err)
-	}
-
-	if err != nil {
-		panic(err)
-	}
-
-	if len(os.Args) == 2 && os.Args[1] == "spotify" {
-		err = app.sp.ClearPlaylist("39kgihD6NPmYjAKM8wKCoM")
-		if err != nil {
-			panic(err)
-		}
-		err = app.sp.AddAlbumToPlaylist("39kgihD6NPmYjAKM8wKCoM", "34xaLN7rDecGEK5UGIVbeJ")
-		if err != nil {
-			panic(err)
-		}
-		return
-	}
 
 	app.conn, err = grpc.Dial(dgraph, grpc.WithTransportCredentials(insecure.NewCredentials()))
 
