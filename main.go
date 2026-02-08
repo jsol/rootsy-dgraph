@@ -1163,13 +1163,14 @@ func main() {
 	}
 
 	var err error
-
+	log.Println("Connecting to dgraph at " + dgraph)
 	app.conn, err = grpc.Dial(dgraph, grpc.WithTransportCredentials(insecure.NewCredentials()))
 
 	if err != nil {
 		log.Fatal("While trying to dial gRPC")
 	}
 
+	log.Println("Parsing templates")
 	app.templates, err = template.New("rootsy").Funcs(template.FuncMap{"escapeText": escapeText, "clearMarkers": clearMarkers, "artistsNames": artistNames, "toUrl": toUrl, "typeText": typeText}).ParseGlob(app.TemplatePath + "/*.tmpl")
 	//t, err := template.ParseGlob("templates/*.tmpl")
 
@@ -1181,6 +1182,7 @@ func main() {
 		http.HandleFunc("/sse", app.sse)
 	}
 
+	log.Println("Serving static files")
 	http.HandleFunc("/favicon.ico", app.favicon)
 	http.Handle("/static/", http.StripPrefix("/static/", http.FileServer(http.Dir(app.StaticPath))))
 	http.HandleFunc("/read/", app.readCounter)
@@ -1191,12 +1193,13 @@ func main() {
 	http.HandleFunc("/artikel.php", app.handleOldArticle)
 	http.HandleFunc("/artist.php", app.handleOldArtist)
 
-	http.HandleFunc("/", app.handler)                            // set router
+	http.HandleFunc("/", app.handler) 
+	log.Println("Starting server")
 	err = http.ListenAndServe(fmt.Sprintf(":%d", app.port), nil) // set listen port
 	if err != nil {
 		log.Fatal("ListenAndServe: ", err)
 	}
 
-	log.Println("Server started")
+	log.Println("Server done")
 
 }
