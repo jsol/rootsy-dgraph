@@ -3,3 +3,4 @@ env.sh
 rootsy-archive
 rootsy-import/
 server-export/
+dist/

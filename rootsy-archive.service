@@ -1,20 +1,21 @@
 [Unit]
 Description=Rootsy.nu archive
+Documentation=https://github.com/jsol/rootsy-dgraph
 Requires=rootsy-archive.socket
 After=rootsy-archive.socket
 
 [Service]
 # sd_socket sends READY=1 once the database is open and the listener is up.
 Type=notify
-ExecStart=/usr/local/bin/rootsy-archive
+ExecStart=/usr/bin/rootsy-archive
 Restart=on-failure
 TimeoutStopSec=30
 
 # Secrets (AUTH_USERNAME, AUTH_PASSWORD, SPOTIFY_KEY, SPOTIFY_SECRET). systemd
 # reads this as root, so keep it root:root 0600. It overrides Environment= below.
 EnvironmentFile=/etc/default/rootsy-archive.env
-# Read-only assets: /usr/local/share/rootsy-archive/{static,templates}
-Environment=STATIC_PATH=/usr/local/share/rootsy-archive/
+# Read-only assets: /usr/share/rootsy-archive/{static,templates}
+Environment=STATIC_PATH=/usr/share/rootsy-archive/
 # Embedded Dgraph data: /var/lib/rootsy-archive/dgraph (the only writable path)
 Environment=DGRAPH_DIR=%S/rootsy-archive/dgraph
 StateDirectory=rootsy-archive
@@ -48,7 +49,7 @@ PrivateIPC=yes
 ProtectProc=invisible
 ProcSubset=pid
 NoExecPaths=/
-ExecPaths=/usr/local/bin/rootsy-archive
+ExecPaths=/usr/bin/rootsy-archive
 
 # --- Kernel and namespaces ---
 PrivateUsers=yes
