@@ -1,11 +1,12 @@
 module github.com/jsol/rootsy-dgraph
 
-go 1.21
+go 1.26.2
 
 require (
 	github.com/dgraph-io/dgo/v230 v230.0.1
 	github.com/fsnotify/fsnotify v1.6.0
 	github.com/go-sql-driver/mysql v1.7.1
+	github.com/jsol/sd_socket v0.1.0
 	google.golang.org/grpc v1.57.0
 )
 

@@ -16,6 +16,8 @@ import (
 	"strings"
 	"time"
 
+	sdsocket "github.com/jsol/sd_socket"
+
 	dgo "github.com/dgraph-io/dgo/v230"
 	"github.com/dgraph-io/dgo/v230/protos/api"
 
@@ -1193,12 +1195,16 @@ func main() {
 	http.HandleFunc("/artikel.php", app.handleOldArticle)
 	http.HandleFunc("/artist.php", app.handleOldArtist)
 
-	http.HandleFunc("/", app.handler) 
+	http.HandleFunc("/", app.handler)
 	log.Println("Starting server")
-	err = http.ListenAndServe(fmt.Sprintf(":%d", app.port), nil) // set listen port
+
+	l, err := sdsocket.Listener() // fd 3 from systemd, else LISTEN_PORT
 	if err != nil {
-		log.Fatal("ListenAndServe: ", err)
+		log.Fatal(err)
 	}
+	sdsocket.Ready()
+	defer sdsocket.NotReady()
+	log.Fatal(http.Serve(l, nil))
 
 	log.Println("Server done")
 
