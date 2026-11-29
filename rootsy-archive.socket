@@ -2,11 +2,17 @@
 Description=Rootsy.nu archive HTTP socket
 
 [Socket]
-# Loopback only: put a TLS reverse proxy in front. To serve directly on all
-# interfaces instead, use ListenStream=9090 (and open the firewall).
-ListenStream=127.0.0.1:9090
+# A Unix socket instead of a TCP port: PID 1 creates it and passes it to
+# rootsy-archive.service (fd 3), so the service's sandbox (no network, no
+# binds) needs nothing more. Only root can connect until a drop-in grants a
+# group, e.g. for a reverse proxy (rootsy-archive.socket.d/proxy.conf):
+#   [Socket]
+#   SocketGroup=caddy-systemd-proxy
+ListenStream=/run/rootsy-archive.sock
 Accept=no
-NoDelay=yes
+SocketMode=0660
+# Remove the path when the socket unit stops, not when the service restarts.
+RemoveOnStop=yes
 
 [Install]
 WantedBy=sockets.target
