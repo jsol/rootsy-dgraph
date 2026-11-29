@@ -1,0 +1,72 @@
+[Unit]
+Description=Rootsy.nu archive
+Requires=rootsy-archive.socket
+After=rootsy-archive.socket
+
+[Service]
+# sd_socket sends READY=1 once the database is open and the listener is up.
+Type=notify
+ExecStart=/usr/local/bin/rootsy-archive
+Restart=on-failure
+TimeoutStopSec=30
+
+# Secrets (AUTH_USERNAME, AUTH_PASSWORD, SPOTIFY_KEY, SPOTIFY_SECRET). systemd
+# reads this as root, so keep it root:root 0600. It overrides Environment= below.
+EnvironmentFile=/etc/default/rootsy-archive.env
+# Read-only assets: /usr/local/share/rootsy-archive/{static,templates}
+Environment=STATIC_PATH=/usr/local/share/rootsy-archive/
+# Embedded Dgraph data: /var/lib/rootsy-archive/dgraph (the only writable path)
+Environment=DGRAPH_DIR=%S/rootsy-archive/dgraph
+StateDirectory=rootsy-archive
+StateDirectoryMode=0700
+WorkingDirectory=%S/rootsy-archive
+
+# --- Identity ---
+DynamicUser=yes
+UMask=0077
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictSUIDSGID=yes
+LockPersonality=yes
+KeyringMode=private
+
+# --- Network: none of its own. HTTP arrives only on the socket from
+# rootsy-archive.socket (created by systemd in the host namespace). ---
+PrivateNetwork=yes
+# AF_UNIX is for sd_notify; accepting on the inherited TCP socket is unaffected.
+RestrictAddressFamilies=AF_UNIX
+SocketBindDeny=any
+
+# --- Filesystem ---
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+DevicePolicy=closed
+PrivateIPC=yes
+ProtectProc=invisible
+ProcSubset=pid
+NoExecPaths=/
+ExecPaths=/usr/local/bin/rootsy-archive
+
+# --- Kernel and namespaces ---
+PrivateUsers=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+MemoryDenyWriteExecute=yes
+
+# --- System calls ---
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+SystemCallErrorNumber=EPERM
+
+[Install]
+WantedBy=multi-user.target

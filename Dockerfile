@@ -1,7 +1,7 @@
 ############################
 # STEP 1 build executable binary
 ############################
-FROM golang:1.23.4-alpine3.21 AS builder
+FROM golang:1.27-alpine AS builder
 # Install git + SSL ca certificates.
 # Git is required for fetching the dependencies.
 # Ca-certificates is required to call HTTPS endpoints.
@@ -22,9 +22,10 @@ RUN adduser \
 WORKDIR $GOPATH/src/mypackage/myapp/
 COPY . .
 
-RUN go mod tidy
-RUN go mod verify
-RUN GOOS=linux GOARCH=amd64 go build -ldflags="-w -s" -o /go/bin/app
+RUN go mod download && go mod verify
+RUN CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags="-w -s" -o /go/bin/app
+# Empty directory for the embedded Dgraph database (owned by appuser in the final image).
+RUN mkdir -p /data/dgraph
 
 ############################
 # STEP 2 build a small image
@@ -36,11 +37,17 @@ COPY --from=builder /etc/passwd /etc/passwd
 COPY --from=builder /etc/group /etc/group
 # Copy our static executable
 COPY --from=builder /go/bin/app /go/bin/app
+COPY --from=builder --chown=appuser:appuser /data /data
 COPY templates /templates/
 COPY static /static/
 # Use an unprivileged user.
 USER appuser:appuser
 ENV ROOT_PATH="/"
+ENV STATIC_PATH="/"
+ENV DGRAPH_DIR="/data/dgraph"
+ENV LISTEN_PORT="9090"
+# Mount persistent storage here, e.g. docker run -v rootsy-data:/data ...
+VOLUME /data
 
 EXPOSE 9090
 

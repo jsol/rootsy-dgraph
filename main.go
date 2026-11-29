@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"html/template"
 	"io"
@@ -18,14 +19,13 @@ import (
 
 	sdsocket "github.com/jsol/sd_socket"
 
-	dgo "github.com/dgraph-io/dgo/v230"
-	"github.com/dgraph-io/dgo/v230/protos/api"
+	dgo "github.com/dgraph-io/dgo/v250"
+	"github.com/dgraph-io/dgo/v250/protos/api"
+	dgraphite "github.com/jsol/dgraphite/graphite"
 
 	"github.com/fsnotify/fsnotify"
 
 	_ "github.com/go-sql-driver/mysql"
-	"google.golang.org/grpc"
-	"google.golang.org/grpc/credentials/insecure"
 )
 
 type application struct {
@@ -39,7 +39,7 @@ type application struct {
 	}
 	port         int
 	sp           *Spotify
-	conn         *grpc.ClientConn
+	db           *dgraphite.Dgraph
 	templates    *template.Template
 	debug        bool
 	StaticPath   string
@@ -251,8 +251,7 @@ func typeText(name string) string {
 
 func (app *application) printStart(wr io.Writer, ctx context.Context) {
 
-	dc := api.NewDgraphClient(app.conn)
-	dg := dgo.NewDgraphClient(dc)
+	dg := app.db.Dgraph
 
 	q := `query Content {
 	rootsy(func:eq(name, "rootsy")){
@@ -321,8 +320,7 @@ func (app *application) printStart(wr io.Writer, ctx context.Context) {
 
 func (app *application) printSearch(search string, wr io.Writer, ctx context.Context) {
 
-	dc := api.NewDgraphClient(app.conn)
-	dg := dgo.NewDgraphClient(dc)
+	dg := app.db.Dgraph
 
 	q := `query Search ($terms: string){
 		Content(func:allofterms(name, $terms), first: 20)  @filter(type(Content)){
@@ -373,8 +371,7 @@ func (app *application) executeTemplate(wr io.Writer, name string, content any) 
 func (app *application) apiExtraContent(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 
-	dc := api.NewDgraphClient(app.conn)
-	dg := dgo.NewDgraphClient(dc)
+	dg := app.db.Dgraph
 
 	q := `query Content {
 		extra(func:has(read_count), orderasc:read_count,orderasc:view_count, orderasc:random, first: 15) @filter(type(Content)) {
@@ -433,8 +430,7 @@ func (app *application) apiExtraContent(w http.ResponseWriter, r *http.Request) 
 
 func (app *application) printContent(uid string, wr io.Writer, ctx context.Context) {
 
-	dc := api.NewDgraphClient(app.conn)
-	dg := dgo.NewDgraphClient(dc)
+	dg := app.db.Dgraph
 
 	q := `query Content($terms: string) {
 		extra(func:has(read_count), orderasc:read_count, orderasc:random, first: 15) @filter(type(Content)) {
@@ -584,8 +580,7 @@ func (app *application) printContent(uid string, wr io.Writer, ctx context.Conte
 
 func (app *application) printArtist(uid string, wr io.Writer, ctx context.Context) {
 
-	dc := api.NewDgraphClient(app.conn)
-	dg := dgo.NewDgraphClient(dc)
+	dg := app.db.Dgraph
 
 	q := `query Artist($terms: string) {
 		artist(func: uid($terms)) @filter(type(Artist)) {
@@ -801,8 +796,7 @@ func updateRandom(content []DGraphContent, dg *dgo.Dgraph, ctx context.Context) 
 
 func (app *application) updateCounter(uid, uuid string, ctx context.Context) {
 
-	dc := api.NewDgraphClient(app.conn)
-	dg := dgo.NewDgraphClient(dc)
+	dg := app.db.Dgraph
 
 	q := `query CounterQuery($terms: string) {
 		counter (func: uid($terms)) @filter(type(Content)) {
@@ -927,8 +921,7 @@ func saveSpotify(oldid, url string) {
 func (app *application) spotify(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 
-	dc := api.NewDgraphClient(app.conn)
-	dg := dgo.NewDgraphClient(dc)
+	dg := app.db.Dgraph
 
 	id := r.PostFormValue("id")
 
@@ -1005,8 +998,7 @@ func (app *application) spotify(w http.ResponseWriter, r *http.Request) {
 func (app *application) stats(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 
-	dc := api.NewDgraphClient(app.conn)
-	dg := dgo.NewDgraphClient(dc)
+	dg := app.db.Dgraph
 
 	q := `query StatsQuery {
     		content (func: has(read_count), orderdesc:read_count, first: 50) @filter(type(Content)) {
@@ -1053,8 +1045,7 @@ func (app *application) handleOldContent(prefix, cat string, w http.ResponseWrit
 
 	ctx := r.Context()
 
-	dc := api.NewDgraphClient(app.conn)
-	dg := dgo.NewDgraphClient(dc)
+	dg := app.db.Dgraph
 
 	q := `query OldContent($terms: string) {
 		content (func: eq(oldId, $terms)) {
@@ -1132,8 +1123,7 @@ func main() {
 	user := os.Getenv("AUTH_USERNAME")
 	password := os.Getenv("AUTH_PASSWORD")
 	root_path := os.Getenv("STATIC_PATH")
-	// "127.0.0.1:9080"
-	dgraph := os.Getenv("DGRAPH_URL")
+	dgraphDir := os.Getenv("DGRAPH_DIR")
 
 	if user == "" {
 		log.Fatal("basic auth username must be provided")
@@ -1143,8 +1133,8 @@ func main() {
 		log.Fatal("basic auth password must be provided")
 	}
 
-	if dgraph == "" {
-		log.Fatal("DGraph URL must be provided")
+	if dgraphDir == "" {
+		log.Fatal("DGRAPH_DIR (embedded Dgraph data directory) must be provided")
 	}
 
 	app.StaticPath = root_path + "static"
@@ -1165,12 +1155,12 @@ func main() {
 	}
 
 	var err error
-	log.Println("Connecting to dgraph at " + dgraph)
-	app.conn, err = grpc.Dial(dgraph, grpc.WithTransportCredentials(insecure.NewCredentials()))
-
+	log.Println("Opening embedded dgraph at " + dgraphDir)
+	app.db, err = dgraphite.Open(dgraphDir)
 	if err != nil {
-		log.Fatal("While trying to dial gRPC")
+		log.Fatalf("Opening dgraph at %s: %v", dgraphDir, err)
 	}
+	defer app.db.Close()
 
 	log.Println("Parsing templates")
 	app.templates, err = template.New("rootsy").Funcs(template.FuncMap{"escapeText": escapeText, "clearMarkers": clearMarkers, "artistsNames": artistNames, "toUrl": toUrl, "typeText": typeText}).ParseGlob(app.TemplatePath + "/*.tmpl")
@@ -1202,10 +1192,18 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	sdsocket.Ready()
-	defer sdsocket.NotReady()
-	log.Fatal(http.Serve(l, nil))
-
+	// Serves until SIGTERM/SIGINT, then drains in-flight requests for up to 10s.
+	err = sdsocket.Serve(&http.Server{}, l, 10*time.Second)
+	switch {
+	case err == nil:
+	case errors.Is(err, context.DeadlineExceeded), errors.Is(err, sdsocket.ErrForcedShutdown):
+		// Stop was requested; an unclean drain is not a service failure.
+		log.Printf("HTTP shutdown: %v", err)
+	default:
+		app.db.Close()
+		log.Fatalf("HTTP server: %v", err)
+	}
+	// Deferred app.db.Close() runs now that the server has stopped.
 	log.Println("Server done")
 
 }
