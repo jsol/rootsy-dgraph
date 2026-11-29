@@ -532,30 +532,14 @@ func (app *application) printContent(uid string, wr io.Writer, ctx context.Conte
 	c := resp.Content[0]
 	for _, l := range c.Label {
 		pickContent(c.Uid, &c.Content, l.Content, 6)
-		for _, c2 := range l.Content {
-
-			fmt.Println(c2.Name)
-		}
 	}
 
 	for _, l := range c.Artist {
 		pickContent(c.Uid, &c.Content, l.Content, 10)
-		for _, c2 := range l.Content {
-
-			fmt.Println(c2.Name)
-		}
 
 	}
 	for _, l := range c.WrittenBy {
-		for _, c2 := range l.Content {
-
-			fmt.Println(c2.Name)
-		}
 		pickContent(c.Uid, &c.Content, l.Content, 14)
-	}
-
-	for _, c2 := range resp.Extra {
-		fmt.Println(c2.Name)
 	}
 
 	pickContent(c.Uid, &c.Content, resp.Extra, 16)
@@ -565,11 +549,6 @@ func (app *application) printContent(uid string, wr io.Writer, ctx context.Conte
 	})
 
 	updateRandom(c.Content, dg, ctx)
-
-	for _, c2 := range c.Content {
-
-		fmt.Println(c2.Name)
-	}
 
 	if c.Spotify == "x" {
 		c.Spotify = ""
@@ -692,7 +671,6 @@ func (app *application) readCounter(w http.ResponseWriter, r *http.Request) {
 	if len(parts) < 4 {
 		return
 	}
-	fmt.Printf("Read: %s", parts[2])
 	app.updateCounter(parts[2], parts[3], r.Context())
 }
 
@@ -824,7 +802,6 @@ func (app *application) updateCounter(uid, uuid string, ctx context.Context) {
 		panic(err)
 	}
 
-	fmt.Println(resp)
 	if len(resp.Counter) != 1 {
 		return
 	}
@@ -853,8 +830,6 @@ func (app *application) updateCounter(uid, uuid string, ctx context.Context) {
 	defer txn.Discard(ctx)
 	ts := time.Now().Format(time.RFC3339)
 
-	fmt.Println(ts)
-
 	q = `query Viewer($terms: string){
 		Q(func:eq(uuid, $terms)) {
 			v as uid
@@ -866,9 +841,6 @@ func (app *application) updateCounter(uid, uuid string, ctx context.Context) {
 		uid(v) <content> <` + uid + `> (time=` + ts + `) .`),
 	}
 
-	fmt.Println(`viewer <uuid> "` + uuid + `" .
-	viewer <dgraph.type> "Viewer" .
-	viewer <content> "` + uid + `" (time=` + ts + `) .`)
 	req := &api.Request{
 		Query:     q,
 		Mutations: []*api.Mutation{mu},
@@ -967,7 +939,6 @@ func (app *application) spotify(w http.ResponseWriter, r *http.Request) {
 		panic(err)
 	}
 
-	fmt.Println(resp)
 	if len(resp.Content) != 1 {
 		return
 	}
@@ -1072,7 +1043,6 @@ func (app *application) handleOldContent(prefix, cat string, w http.ResponseWrit
 		panic(err)
 	}
 
-	fmt.Println(resp)
 	if len(resp.Content) != 1 {
 		return
 	}
