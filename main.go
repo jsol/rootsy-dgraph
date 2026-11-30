@@ -428,7 +428,9 @@ func (app *application) apiExtraContent(w http.ResponseWriter, r *http.Request) 
 	w.Write(pb)
 }
 
-func (app *application) printContent(uid string, wr io.Writer, ctx context.Context) {
+// printContent renders a content page; it returns false, writing nothing, if
+// no content has this uid.
+func (app *application) printContent(uid string, wr io.Writer, ctx context.Context) bool {
 
 	dg := app.db.Dgraph
 
@@ -447,7 +449,7 @@ func (app *application) printContent(uid string, wr io.Writer, ctx context.Conte
 				name
 			}
 	  	}
-		content(func: uid($terms)) {
+		content(func: uid($terms)) @filter(type(Content)) {
 			uid
 		   	name
 		   	text
@@ -529,6 +531,9 @@ func (app *application) printContent(uid string, wr io.Writer, ctx context.Conte
 		panic(err)
 	}
 
+	if len(resp.Content) == 0 {
+		return false
+	}
 	c := resp.Content[0]
 	for _, l := range c.Label {
 		pickContent(c.Uid, &c.Content, l.Content, 6)
@@ -555,9 +560,12 @@ func (app *application) printContent(uid string, wr io.Writer, ctx context.Conte
 	}
 
 	app.executeTemplate(wr, "content", c)
+	return true
 }
 
-func (app *application) printArtist(uid string, wr io.Writer, ctx context.Context) {
+// printArtist renders an artist page; it returns false, writing nothing, if
+// no artist has this uid.
+func (app *application) printArtist(uid string, wr io.Writer, ctx context.Context) bool {
 
 	dg := app.db.Dgraph
 
@@ -606,8 +614,11 @@ func (app *application) printArtist(uid string, wr io.Writer, ctx context.Contex
 		panic(err)
 	}
 
+	if len(resp.Artist) == 0 {
+		return false
+	}
 	app.executeTemplate(wr, "artist", resp.Artist[0])
-
+	return true
 }
 
 func hasContent(haystack *[]DGraphContent, needle string) bool {
@@ -639,10 +650,22 @@ func (app *application) handler(w http.ResponseWriter, r *http.Request) {
 	parts := strings.SplitN(r.URL.Path, "/", 4)
 	if len(parts) >= 3 {
 		switch parts[1] {
-		case "artist":
-			app.printArtist(parts[2], w, r.Context())
-		case "content":
-			app.printContent(parts[2], w, r.Context())
+		case "artist", "content":
+			id := parts[2]
+			if !uidPattern.MatchString(id) {
+				// e.g. /artist/3555-ben-watt from an older version of the site
+				app.redirectLegacy(parts[1], id, w, r)
+				return
+			}
+			found := false
+			if parts[1] == "artist" {
+				found = app.printArtist(id, w, r.Context())
+			} else {
+				found = app.printContent(id, w, r.Context())
+			}
+			if !found {
+				app.notFound(w, r)
+			}
 		case "search":
 			app.printSearch(strings.Join(r.URL.Query()["terms"], " "), w, r.Context())
 		default:
@@ -669,6 +692,12 @@ func (app *application) handler(w http.ResponseWriter, r *http.Request) {
 func (app *application) readCounter(w http.ResponseWriter, r *http.Request) {
 	parts := strings.SplitN(r.URL.Path, "/", 5)
 	if len(parts) < 4 {
+		return
+	}
+	// Both values are written into an N-Quad mutation: accept only the exact
+	// formats the site itself sends (content.tmpl), never anything else.
+	if !uidPattern.MatchString(parts[2]) || !uuidPattern.MatchString(parts[3]) {
+		http.NotFound(w, r)
 		return
 	}
 	app.updateCounter(parts[2], parts[3], r.Context())
@@ -1269,3 +1298,61 @@ func (t *trackingWriter) Flush() {
 }
 
 func (t *trackingWriter) Unwrap() http.ResponseWriter { return t.ResponseWriter }
+
+var (
+	// Dgraph uids as the site uses them in links: /artist/0x1a25/WattBen
+	uidPattern = regexp.MustCompile(`^0x[0-9a-f]+$`)
+	// crypto.randomUUID(), sent by content.tmpl to count reads
+	uuidPattern = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
+	// Links from an older version of the site: /artist/3555-ben-watt
+	legacyPattern = regexp.MustCompile(`^[0-9]+-([a-z0-9]+(?:-[a-z0-9]+)*)$`)
+)
+
+// notFound answers 404 with the start page, so visitors can carry on.
+func (app *application) notFound(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotFound)
+	app.printStart(w, r.Context())
+}
+
+// redirectLegacy sends links in an old format (/artist/3555-ben-watt) to the
+// current address when the words after the number name exactly one artist
+// (or content, for /content/...). Anything else gets a 404.
+func (app *application) redirectLegacy(kind, id string, w http.ResponseWriter, r *http.Request) {
+	m := legacyPattern.FindStringSubmatch(id)
+	if m == nil {
+		app.notFound(w, r)
+		return
+	}
+	typ := "Artist"
+	if kind == "content" {
+		typ = "Content"
+	}
+	q := `query Legacy($words: string) {
+		match(func: allofterms(name, $words), first: 2) @filter(type(` + typ + `)) {
+			uid
+			name
+		}
+	}`
+	txn := app.db.Dgraph.NewReadOnlyTxn()
+	defer txn.Discard(r.Context())
+	res, err := txn.QueryWithVars(r.Context(), q,
+		map[string]string{"$words": strings.ReplaceAll(m[1], "-", " ")})
+	if err != nil {
+		panic(err.Error())
+	}
+	var resp struct {
+		Match []struct {
+			Uid  string `json:"uid"`
+			Name string `json:"name"`
+		} `json:"match"`
+	}
+	if err := json.Unmarshal(res.Json, &resp); err != nil {
+		panic(err)
+	}
+	if len(resp.Match) != 1 {
+		app.notFound(w, r)
+		return
+	}
+	http.Redirect(w, r, fmt.Sprintf("/%s/%s/%s", kind, resp.Match[0].Uid, toUrl(resp.Match[0].Name)),
+		http.StatusMovedPermanently)
+}
