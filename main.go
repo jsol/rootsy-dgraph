@@ -1131,6 +1131,10 @@ func main() {
 		log.Fatalf("Opening dgraph at %s: %v", dgraphDir, err)
 	}
 	defer app.db.Close()
+	if err := checkSchema(context.Background(), app.db, dgraphDir); err != nil {
+		// Keep serving (static files work), but say clearly why pages fail.
+		log.Printf("WARNING: %v", err)
+	}
 
 	log.Println("Parsing templates")
 	app.templates, err = template.New("rootsy").Funcs(template.FuncMap{"escapeText": escapeText, "clearMarkers": clearMarkers, "artistsNames": artistNames, "toUrl": toUrl, "typeText": typeText}).ParseGlob(app.TemplatePath + "/*.tmpl")
@@ -1163,7 +1167,7 @@ func main() {
 		log.Fatal(err)
 	}
 	// Serves until SIGTERM/SIGINT, then drains in-flight requests for up to 10s.
-	err = sdsocket.Serve(&http.Server{}, l, 10*time.Second)
+	err = sdsocket.Serve(&http.Server{Handler: recoverer(http.DefaultServeMux)}, l, 10*time.Second)
 	switch {
 	case err == nil:
 	case errors.Is(err, context.DeadlineExceeded), errors.Is(err, sdsocket.ErrForcedShutdown):
@@ -1177,3 +1181,91 @@ func main() {
 	log.Println("Server done")
 
 }
+
+// requiredPredicates are used by the site's queries (sorting and lookups).
+var requiredPredicates = []string{"name", "read_count", "random"}
+
+// checkSchema reports predicates the queries need but the database has no
+// schema for. That means the data was never imported: queries then fail,
+// e.g. "Cannot sort attribute read_count of type object".
+func checkSchema(ctx context.Context, db *dgraphite.Dgraph, dir string) error {
+	res, err := db.NewReadOnlyTxn().Query(ctx,
+		"schema(pred: ["+strings.Join(requiredPredicates, ", ")+"]) { type }")
+	if err != nil {
+		return fmt.Errorf("reading the schema of %s: %w", dir, err)
+	}
+	var schema struct {
+		Schema []struct {
+			Predicate string `json:"predicate"`
+		} `json:"schema"`
+	}
+	if err := json.Unmarshal(res.Json, &schema); err != nil {
+		return fmt.Errorf("reading the schema of %s: %w", dir, err)
+	}
+	have := map[string]bool{}
+	for _, p := range schema.Schema {
+		have[p.Predicate] = true
+	}
+	var missing []string
+	for _, p := range requiredPredicates {
+		if !have[p] {
+			missing = append(missing, p)
+		}
+	}
+	if len(missing) > 0 {
+		return fmt.Errorf("the database in %s has no schema for %s: it looks empty or "+
+			"not imported (load an export with `dgraphite import`); pages will fail until then",
+			dir, strings.Join(missing, ", "))
+	}
+	return nil
+}
+
+// recoverer turns a panicking handler (the query code panics on errors) into
+// a 500 response and a one-line log entry, instead of a stack trace and a
+// dropped connection.
+func recoverer(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		tw := &trackingWriter{ResponseWriter: w}
+		defer func() {
+			rec := recover()
+			if rec == nil {
+				return
+			}
+			if rec == http.ErrAbortHandler {
+				panic(rec) // deliberate abort: let net/http handle it
+			}
+			log.Printf("error: %s %s: %v", r.Method, r.URL.Path, rec)
+			if !tw.wrote {
+				http.Error(w, "Internal Server Error", http.StatusInternalServerError)
+			}
+		}()
+		next.ServeHTTP(tw, r)
+	})
+}
+
+// trackingWriter records whether a response has started, so the recoverer
+// only sends an error status when it still can.
+type trackingWriter struct {
+	http.ResponseWriter
+	wrote bool
+}
+
+func (t *trackingWriter) WriteHeader(code int) {
+	t.wrote = true
+	t.ResponseWriter.WriteHeader(code)
+}
+
+func (t *trackingWriter) Write(b []byte) (int, error) {
+	t.wrote = true
+	return t.ResponseWriter.Write(b)
+}
+
+// Flush keeps streaming (the /sse endpoint) working through the wrapper.
+func (t *trackingWriter) Flush() {
+	if f, ok := t.ResponseWriter.(http.Flusher); ok {
+		t.wrote = true
+		f.Flush()
+	}
+}
+
+func (t *trackingWriter) Unwrap() http.ResponseWriter { return t.ResponseWriter }
